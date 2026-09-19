@@ -162,10 +162,10 @@ if wifi_connect():
             })
 
             # Publicar al broker
-            print("📤 Publicando datos:", payload)
+            print("[?] Publicando datos:", payload)
             client.publish(MQTT_TOPIC, payload)
             sleep(5)
     else:
-        print("❌ No se pudo conectar al broker MQTT.")
+        print("[X] No se pudo conectar al broker MQTT.")
 else:
-    print("🚫 No se pudo establecer conexion WiFi.")
+    print("[?] No se pudo establecer conexion WiFi.")

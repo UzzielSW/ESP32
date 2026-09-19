@@ -16,7 +16,7 @@ ANTIREBOTE = 20
 
 def envia_pasos(paso, tipo, bobinas):
     """
-    Controla la activación de las bobinas del motor.
+    Controla la activacion de las bobinas del motor.
 
     Args:
         paso (int): Paso actual en la secuencia

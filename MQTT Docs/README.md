@@ -1,5 +1,7 @@
 # 1. Conceptos esenciales sobre la comunicación MQTT
 
+- [Conceptos y Documentacion](https://aprendiendoarduino.wordpress.com/2018/11/19/mqtt/)
+
 ## ¿Qué es MQTT?
 
 MQTT (Message Queuing Telemetry Transport) es un protocolo de mensajería ligero diseñado para comunicaciones machine-to-machine (M2M) e Internet de las Cosas (IoT). Fue creado en 1999 y se caracteriza por su bajo consumo de ancho de banda y recursos, ideal para dispositivos con capacidades limitadas.

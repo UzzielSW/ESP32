@@ -1,0 +1,831 @@
+"""
+Proyecto: Casa Domotica (maqueta)
+! aqui documentacion sobre las partes importantes: pines utilizados, sensores configurados, etc. No borrar esta linea.
+DHT11: GPIO 4 (ESP32 DevKitC)
+OLED: I2C - SCL: GPIO 23, SDA: GPIO 22
+Buzzer Activo: GPIO 18 (ESP32 DevKitC)
+LDR: GPIO 34 (ESP32 DevKitC - Solo entrada ADC)
+LED/Luz LDR: GPIO 2 (ESP32 DevKitC)
+Motor DC: GPIO 19 (PWM)
+PIR HC-SR501: GPIO 5 (ESP32 DevKitC - Entrada digital)
+Luces PIR: GPIO 21 (ESP32 DevKitC - Salida digital, transistor 2N2222)
+MQ-2 (salida digital): GPIO 27 (ESP32 DevKitC - Entrada digital)
+HC-SR04 Ultrasonico: TRIG GPIO 12, ECHO GPIO 14 (ESP32 DevKitC)
+Servo Motor: GPIO 13 (ESP32 DevKitC - PWM)
+Sensor Humedad Suelo: GPIO 32 (ESP32 DevKitC - Solo entrada ADC)
+"""
+
+from machine import Pin, I2C, ADC, PWM, time_pulse_us
+from utime import sleep_ms, ticks_ms, ticks_diff, sleep_us
+from ssd1306 import SSD1306_I2C
+import framebuf
+import dht
+from assets import *
+
+
+class DHT11Sensor:
+    def __init__(self, pin_num, tiempo_min_lectura=2000):
+        """
+        Inicializa el sensor DHT11.
+        Args:
+            pin_num (int): Número del pin GPIO donde está conectado el sensor
+            tiempo_min_lectura (int): Tiempo mínimo en ms entre lecturas (default: 2000ms)
+        """
+        self.sensor = dht.DHT11(Pin(pin_num))
+        self.tiempo_min_lectura = tiempo_min_lectura
+        self.ultima_lectura = 0
+        self.temperatura = None
+        self.humedad = None
+
+    def leer(self):
+        """
+        Lee temperatura y humedad del sensor DHT11.
+        Respeta el tiempo mínimo entre lecturas y maneja errores.
+
+        Returns:
+            tuple: (temperatura, humedad) o (None, None) si hay error
+        """
+        tiempo_actual = ticks_ms()
+        tiempo_transcurrido = ticks_diff(tiempo_actual, self.ultima_lectura)
+
+        # Verificar si ha pasado el tiempo mínimo entre lecturas
+        if tiempo_transcurrido < self.tiempo_min_lectura:
+            # Retornar los últimos valores válidos si están disponibles
+            return (self.temperatura, self.humedad)
+
+        try:
+            # Realizar medición
+            self.sensor.measure()
+
+            # Leer datos
+            self.temperatura = self.sensor.temperature()  # en °C
+            self.humedad = self.sensor.humidity()  # en %
+
+            # Actualizar tiempo de última lectura exitosa
+            self.ultima_lectura = ticks_ms()
+
+            return (self.temperatura, self.humedad)
+
+        except OSError:
+            # Retornar los últimos valores válidos si están disponibles
+            # o None si nunca se ha leído correctamente
+            return (self.temperatura, self.humedad)
+
+
+class LDRSensor:
+    """
+    Clase para manejar un sensor LDR (Light Dependent Resistor).
+    Configurado con divisor de voltaje (LDR a 3.3V, resistencia 10kΩ a GND).
+    """
+
+    def __init__(self, pin_num, umbral_oscuridad=1500, muestras=5):
+        """
+        Inicializa el sensor LDR.
+
+        Args:
+            pin_num (int): Número del pin GPIO ADC donde está conectado el LDR
+            umbral_oscuridad (int): Valor umbral para detectar oscuridad (0-4095, default: 1500)
+            muestras (int): Número de muestras para promediar (default: 5)
+        """
+        self.adc = ADC(Pin(pin_num))
+        # Configurar atenuación para leer rango completo 0-3.3V
+        self.adc.atten(ADC.ATTN_11DB)
+        self.adc.width(ADC.WIDTH_12BIT)
+        self.umbral_oscuridad = umbral_oscuridad
+        self.muestras = muestras
+        self.ultima_lectura = None
+
+    def leer(self):
+        """
+        Lee el valor del sensor LDR.
+        Retorna un valor promedio de múltiples lecturas para mayor estabilidad.
+
+        Returns:
+            int: Valor ADC de 0 a 4095 (mayor valor = más luz)
+        """
+        # Promediar múltiples lecturas para mayor estabilidad
+        suma = sum(self.adc.read() for _ in range(self.muestras))
+        self.ultima_lectura = suma // self.muestras
+        return self.ultima_lectura
+
+    def leer_voltaje(self):
+        """
+        Lee el voltaje del sensor LDR en voltios.
+
+        Returns:
+            float: Voltaje en voltios (0.0 a 3.3V)
+        """
+        valor_adc = self.leer()
+        return (valor_adc / 4095) * 3.3
+
+    def es_oscuro(self):
+        """
+        Detecta si hay oscuridad basándose en el umbral configurado.
+
+        Returns:
+            bool: True si está oscuro, False si hay luz
+        """
+        lectura = self.leer()
+        return lectura < self.umbral_oscuridad
+
+    def es_luminoso(self):
+        """
+        Detecta si hay suficiente luz basándose en el umbral configurado.
+
+        Returns:
+            bool: True si hay luz, False si está oscuro
+        """
+        return not self.es_oscuro()
+
+    def set_umbral(self, umbral):
+        """
+        Configura el umbral de oscuridad.
+
+        Args:
+            umbral (int): Nuevo valor umbral (0-4095)
+        """
+        self.umbral_oscuridad = umbral
+
+    def get_ultima_lectura(self):
+        """Retorna la última lectura realizada."""
+        return self.ultima_lectura
+
+
+class SensorHumedadSuelo:
+    """
+    Clase para manejar un sensor de humedad del suelo.
+    El sensor mide la conductividad del suelo; mayor humedad = menor resistencia = menor voltaje.
+    """
+
+    def __init__(self, pin_num, muestras=5):
+        """
+        Inicializa el sensor de humedad del suelo.
+
+        Args:
+            pin_num (int): Número del pin GPIO ADC donde está conectado el sensor
+            muestras (int): Número de muestras para promediar (default: 5)
+        """
+        self.adc = ADC(Pin(pin_num))
+        # Configurar atenuación para leer rango completo 0-3.3V
+        self.adc.atten(ADC.ATTN_11DB)
+        self.adc.width(ADC.WIDTH_12BIT)
+        self.muestras = muestras
+        self.ultima_lectura = None
+        self.ultima_humedad = None
+
+    def leer(self):
+        """
+        Lee el valor ADC del sensor de humedad del suelo.
+        Retorna un valor promedio de múltiples lecturas para mayor estabilidad.
+
+        Returns:
+            int: Valor ADC de 0 a 4095 (mayor valor = menos humedad, menor valor = más humedad)
+        """
+        # Promediar múltiples lecturas para mayor estabilidad
+        suma = sum(self.adc.read() for _ in range(self.muestras))
+        self.ultima_lectura = suma // self.muestras
+        return self.ultima_lectura
+
+    def leer_humedad(self):
+        """
+        Lee el porcentaje de humedad del suelo.
+        La fórmula convierte el valor ADC a porcentaje:
+        - Valor alto (4095) = 0% humedad (suelo seco)
+        - Valor bajo (0) = 100% humedad (suelo muy húmedo)
+
+        Returns:
+            int: Porcentaje de humedad (0-100%)
+        """
+        valor_adc = self.leer()
+        # Convertir ADC a porcentaje de humedad
+        # Valor máximo (4095) = 0% humedad, Valor mínimo (0) = 100% humedad
+        humedad = 100 - int((valor_adc / 4095) * 100)
+        self.ultima_humedad = humedad
+        return humedad
+
+    def leer_voltaje(self):
+        """
+        Lee el voltaje del sensor en voltios.
+
+        Returns:
+            float: Voltaje en voltios (0.0 a 3.3V)
+        """
+        valor_adc = self.leer()
+        return (valor_adc / 4095) * 3.3
+
+    def esta_seco(self, umbral_humedad=30):
+        """
+        Detecta si el suelo está seco basándose en un umbral de humedad.
+
+        Args:
+            umbral_humedad (int): Umbral de humedad en % (default: 30%)
+
+        Returns:
+            bool: True si el suelo está seco, False si tiene suficiente humedad
+        """
+        humedad = self.leer_humedad()
+        return humedad < umbral_humedad
+
+    def tiene_suficiente_humedad(self, umbral_humedad=30):
+        """
+        Detecta si el suelo tiene suficiente humedad.
+
+        Args:
+            umbral_humedad (int): Umbral de humedad en % (default: 30%)
+
+        Returns:
+            bool: True si tiene suficiente humedad, False si está seco
+        """
+        return not self.esta_seco(umbral_humedad)
+
+    def get_ultima_lectura(self):
+        """Retorna la última lectura ADC realizada."""
+        return self.ultima_lectura
+
+    def get_ultima_humedad(self):
+        """Retorna el último porcentaje de humedad calculado."""
+        return self.ultima_humedad
+
+
+class PIRSensor:
+    """
+    Clase para manejar el sensor PIR HC-SR501 (sensor de movimiento).
+    El sensor entrega señal digital HIGH cuando detecta movimiento.
+    """
+
+    def __init__(self, pin_num):
+        """
+        Inicializa el sensor PIR.
+
+        Args:
+            pin_num (int): Número del pin GPIO donde está conectado el sensor PIR
+        """
+        self.pin = Pin(pin_num, Pin.IN)
+        self.ultima_deteccion = False
+
+    def detectar_movimiento(self):
+        """
+        Lee el estado del sensor PIR.
+
+        Returns:
+            bool: True si detecta movimiento, False si no hay movimiento
+        """
+        self.ultima_deteccion = self.pin.value() == 1
+        return self.ultima_deteccion
+
+    def hay_movimiento(self):
+        """
+        Método alternativo para detectar movimiento (alias de detectar_movimiento).
+
+        Returns:
+            bool: True si detecta movimiento, False si no hay movimiento
+        """
+        return self.detectar_movimiento()
+
+    def get_ultima_deteccion(self):
+        """Retorna el estado de la última detección."""
+        return self.ultima_deteccion
+
+
+class MQ2SensorDigital:
+    """
+    Clase para manejar el sensor de gas MQ-2 en modo salida digital.
+    Detecta gases inflamables y humo; la salida digital se activa (HIGH) al superar el umbral.
+    """
+
+    def __init__(self, pin_num):
+        """
+        Inicializa el sensor MQ-2.
+
+        Args:
+            pin_num (int): Número del pin GPIO donde está conectada la salida digital del MQ-2
+        """
+        self.pin = Pin(pin_num, Pin.IN)
+        self.detectado = False
+
+    def hay_gas(self):
+        """
+        Detecta si el MQ-2 activó su salida digital.
+        Nota: La mayoría de módulos MQ-2 tienen salida invertida (LOW cuando detecta gas).
+
+        Returns:
+            bool: True si se detecta gas/humo (pin LOW), False en caso contrario.
+        """
+        self.detectado = self.pin.value() == 0  # Invertido: LOW = gas detectado
+        return self.detectado
+
+    def get_estado(self):
+        """Retorna el último estado leído del sensor."""
+        return self.detectado
+
+
+class ControlLuz:
+    """
+    Clase para controlar una luz (LED o relé) en casa domótica.
+    """
+
+    def __init__(self, pin_num):
+        """
+        Inicializa el control de luz.
+
+        Args:
+            pin_num (int): Número del pin GPIO donde está conectada la luz
+        """
+        self.pin = Pin(pin_num, Pin.OUT)
+        self.estado = False
+        self.apagar()
+
+    def encender(self):
+        """Enciende la luz."""
+        self.pin.on()
+        self.estado = True
+
+    def apagar(self):
+        """Apaga la luz."""
+        self.pin.off()
+        self.estado = False
+
+    def toggle(self):
+        """Alterna el estado de la luz (encendido/apagado)."""
+        if self.estado:
+            self.apagar()
+        else:
+            self.encender()
+
+    def get_estado(self):
+        """Retorna el estado actual de la luz."""
+        return self.estado
+
+
+class MotorDC:
+    """
+    Clase para controlar un motor DC con velocidad fija y un solo sentido.
+    Incluye protección de voltaje para evitar daños al motor.
+    """
+
+    def __init__(self, pin_num, voltaje_max_motor=6.0, voltaje_alimentacion=9.0,
+                 velocidad_duty=1023, frecuencia=10000):
+        """
+        Inicializa el motor DC.
+
+        Args:
+            pin_num (int): Pin GPIO para PWM del motor
+            voltaje_max_motor (float): Voltaje máximo del motor en voltios (default: 6.0V)
+            voltaje_alimentacion (float): Voltaje de alimentación en voltios (default: 9.0V)
+            velocidad_duty (int): Duty cycle para velocidad (0-1023, default: 1023 = máxima)
+            frecuencia (int): Frecuencia PWM en Hz (default: 10000 = 10kHz)
+        """
+        self.pwm = PWM(Pin(pin_num), frecuencia)
+        self.voltaje_max_motor = voltaje_max_motor
+        self.voltaje_alimentacion = voltaje_alimentacion
+        self.frecuencia = frecuencia
+
+        # Calcular duty máximo protegido para evitar sobrevoltaje
+        factor_limite = voltaje_max_motor / voltaje_alimentacion
+        self.duty_maximo_protegido = int(1023 * factor_limite)
+
+        # Configurar velocidad inicial
+        self.set_velocidad(velocidad_duty)
+        self.estado = False
+        self.apagar()
+
+    def set_velocidad(self, duty):
+        """
+        Configura la velocidad del motor.
+
+        Args:
+            duty (int): Duty cycle 0-1023 (1023 = máxima velocidad)
+        """
+        # Limitar duty cycle para proteger motor
+        if duty > self.duty_maximo_protegido:
+            self.velocidad_duty = self.duty_maximo_protegido
+        elif duty < 0:
+            self.velocidad_duty = 0
+        else:
+            self.velocidad_duty = duty
+
+    def set_voltaje_max(self, voltaje_max):
+        """
+        Configura el voltaje máximo del motor y recalcula protección.
+
+        Args:
+            voltaje_max (float): Nuevo voltaje máximo en voltios
+        """
+        self.voltaje_max_motor = voltaje_max
+        factor_limite = voltaje_max / self.voltaje_alimentacion
+        self.duty_maximo_protegido = int(1023 * factor_limite)
+        # Ajustar velocidad actual si es necesario
+        if self.velocidad_duty > self.duty_maximo_protegido:
+            self.velocidad_duty = self.duty_maximo_protegido
+
+    def encender(self):
+        """Enciende el motor con velocidad configurada."""
+        self.pwm.duty(self.velocidad_duty)
+        self.estado = True
+
+    def apagar(self):
+        """Apaga el motor."""
+        self.pwm.duty(0)
+        self.estado = False
+
+    def get_estado(self):
+        """Retorna el estado del motor (True = encendido, False = apagado)."""
+        return self.estado
+
+    def get_velocidad(self):
+        """Retorna el duty cycle actual de velocidad."""
+        return self.velocidad_duty
+
+
+class BuzzerActivo:
+    """
+    Clase para manejar un buzzer activo (zumbador TMB12A05).
+    Un buzzer activo tiene oscilador interno, solo necesita señal digital HIGH/LOW.
+    Permite generar diferentes tipos de alertas y sonidos.
+    """
+
+    def __init__(self, pin_num):
+        """
+        Inicializa el buzzer activo.
+
+        Args:
+            pin_num (int): Número del pin GPIO donde está conectado el buzzer
+        """
+        self.pin = Pin(pin_num, Pin.OUT)
+        self.apagar()
+
+    def encender(self):
+        """Enciende el buzzer (pone el pin en HIGH/3.3V)."""
+        self.pin.on()
+
+    def apagar(self):
+        """Apaga el buzzer (pone el pin en LOW/0V)."""
+        self.pin.off()
+
+    def beep(self, duracion_ms=200):
+        """
+        Genera un beep simple.
+
+        Args:
+            duracion_ms (int): Duración del beep en milisegundos (default: 200ms)
+        """
+        self.encender()
+        sleep_ms(duracion_ms)
+        self.apagar()
+
+    def beep_doble(self, duracion_ms=150, pausa_ms=100):
+        """
+        Genera dos beeps consecutivos.
+
+        Args:
+            duracion_ms (int): Duración de cada beep en ms (default: 150ms)
+            pausa_ms (int): Pausa entre beeps en ms (default: 100ms)
+        """
+        self.beep(duracion_ms)
+        sleep_ms(pausa_ms)
+        self.beep(duracion_ms)
+
+    def beep_triple(self, duracion_ms=100, pausa_ms=80):
+        """
+        Genera tres beeps consecutivos.
+
+        Args:
+            duracion_ms (int): Duración de cada beep en ms (default: 100ms)
+            pausa_ms (int): Pausa entre beeps en ms (default: 80ms)
+        """
+        for _ in range(3):
+            self.beep(duracion_ms)
+            sleep_ms(pausa_ms)
+
+    def alarma(self, ciclos=3, duracion_on=200, duracion_off=200):
+        """
+        Genera un patrón de alarma (sonido intermitente).
+
+        Args:
+            ciclos (int): Número de ciclos on/off (default: 3)
+            duracion_on (int): Duración encendido en ms (default: 200ms)
+            duracion_off (int): Duración apagado en ms (default: 200ms)
+        """
+        for _ in range(ciclos):
+            self.encender()
+            sleep_ms(duracion_on)
+            self.apagar()
+            sleep_ms(duracion_off)
+
+    def error(self):
+        """Genera un sonido de error (beep largo)."""
+        self.beep(duracion_ms=500)
+
+    def exito(self):
+        """Genera un sonido de éxito (beep doble corto)."""
+        self.beep_doble(duracion_ms=100, pausa_ms=50)
+
+    def advertencia(self):
+        """Genera un sonido de advertencia (beep triple)."""
+        self.beep_triple(duracion_ms=150, pausa_ms=100)
+
+
+class UltrasonicoSensor:
+    """
+    Clase para manejar el sensor ultrasónico HC-SR04.
+    Mide distancias mediante ondas ultrasónicas.
+    """
+
+    def __init__(self, trig_pin, echo_pin, timeout_us=30000):
+        """
+        Inicializa el sensor ultrasónico HC-SR04.
+
+        Args:
+            trig_pin (int): Número del pin GPIO para TRIG (salida)
+            echo_pin (int): Número del pin GPIO para ECHO (entrada)
+            timeout_us (int): Timeout en microsegundos para la lectura (default: 30000)
+        """
+        self.trig = Pin(trig_pin, Pin.OUT)
+        self.echo = Pin(echo_pin, Pin.IN)
+        self.timeout_us = timeout_us
+        self.ultima_distancia = None
+
+    def medir_distancia_cm(self):
+        """
+        Mide la distancia en centímetros.
+
+        Returns:
+            float: Distancia en centímetros, o None si hay error
+        """
+        # Enviar pulso de trigger
+        self.trig.value(0)
+        sleep_us(5)
+        self.trig.value(1)
+        sleep_us(10)
+        self.trig.value(0)
+
+        # Medir duración del eco
+        duracion = time_pulse_us(self.echo, 1, self.timeout_us)
+
+        if duracion < 0:
+            return None
+
+        # Calcular distancia: (duracion / 2) / 29.1
+        # Velocidad del sonido ≈ 343 m/s = 0.0343 cm/µs
+        # Distancia = (tiempo * velocidad) / 2 (ida y vuelta)
+        distancia = (duracion / 2) / 29.1
+        self.ultima_distancia = distancia
+        return distancia
+
+    def get_ultima_distancia(self):
+        """Retorna la última distancia medida."""
+        return self.ultima_distancia
+
+    def hay_objeto_cerca(self, umbral_cm=5.0):
+        """
+        Detecta si hay un objeto cerca del sensor.
+
+        Args:
+            umbral_cm (float): Distancia umbral en centímetros (default: 5.0 cm)
+
+        Returns:
+            bool: True si hay objeto cerca, False en caso contrario
+        """
+        distancia = self.medir_distancia_cm()
+        if distancia is None:
+            return False
+        return distancia <= umbral_cm
+
+
+class ServoMotor:
+    """
+    Clase para controlar un servo motor estándar (SG90, etc.).
+    Permite mover el servo a diferentes ángulos (0-180 grados).
+    """
+
+    def __init__(self, pin_num, min_us=500, max_us=2500, frecuencia=50):
+        """
+        Inicializa el servo motor.
+
+        Args:
+            pin_num (int): Número del pin GPIO para PWM del servo
+            min_us (int): Pulso mínimo en microsegundos para 0° (default: 500)
+            max_us (int): Pulso máximo en microsegundos para 180° (default: 2500)
+            frecuencia (int): Frecuencia PWM en Hz (default: 50)
+        """
+        self.pwm = PWM(Pin(pin_num), freq=frecuencia)
+        self.min_us = min_us
+        self.max_us = max_us
+        self.angulo_actual = None
+        self.mover(90)  # Posición inicial en el centro
+
+    def mover(self, angulo):
+        """
+        Mueve el servo a un ángulo específico.
+
+        Args:
+            angulo (int): Ángulo deseado (0-180 grados)
+        """
+        # Limitar ángulo al rango válido
+        if angulo < 0:
+            angulo = 0
+        elif angulo > 180:
+            angulo = 180
+
+        # Calcular ancho de pulso en microsegundos
+        us = self.min_us + (angulo / 180) * (self.max_us - self.min_us)
+
+        # Convertir a duty cycle (periodo PWM = 20000 µs para 50Hz)
+        duty = int((us / 20000) * 1023)
+        self.pwm.duty(duty)
+        self.angulo_actual = angulo
+
+    def ciclo_completo(self, angulo_inicial=0, angulo_final=180, paso=5,
+                      tiempo_espera_ms=20, tiempo_mantener_ms=5000):
+        """
+        Realiza un ciclo completo del servo: baja, mantiene, sube.
+
+        Args:
+            angulo_inicial (int): Ángulo inicial (default: 0)
+            angulo_final (int): Ángulo final (default: 180)
+            paso (int): Incremento de ángulo por paso (default: 5)
+            tiempo_espera_ms (int): Tiempo entre pasos en ms (default: 20)
+            tiempo_mantener_ms (int): Tiempo de mantener en posición final en ms (default: 5000)
+        """
+        # Bajar
+        for ang in range(angulo_final, angulo_inicial - 1, -paso):
+            self.mover(ang)
+            sleep_ms(tiempo_espera_ms)
+
+        # Mantener abajo
+        sleep_ms(tiempo_mantener_ms)
+
+        # Subir
+        for ang in range(angulo_inicial, angulo_final + 1, paso):
+            self.mover(ang)
+            sleep_ms(tiempo_espera_ms)
+
+    def get_angulo(self):
+        """Retorna el ángulo actual del servo."""
+        return self.angulo_actual
+
+
+def leer_voltaje_promedio(sensor, muestras=10, fc=(3.3 / 4095)):
+    return sum(sensor.read() for _ in range(muestras)) / muestras * fc
+
+
+def marco(oled):
+    oled.line(0, 63, 127, 63, 1)
+    oled.line(0, 0, 127, 0, 1)
+    oled.line(0, 0, 0, 127, 1)
+    oled.line(127, 0, 127, 63, 1)
+
+
+def Test():
+    # Usar diferentes alertas
+    buzzer.exito()  # Sonido de éxito
+    # buzzer.error()  # Sonido de error
+    # buzzer.advertencia()  # Sonido de advertencia
+    # buzzer.alarma(ciclos=5)
+
+
+if __name__ == "__main__":
+    WIDTH = 128
+    HEIGHT = 64
+
+    # pot = ADC(32)
+    # pot.atten(ADC.ATTN_11DB)
+    # pot.width(ADC.WIDTH_12BIT)
+    # FACTOR = 3.3 / 4095
+
+    # Inicializar I2C para OLED
+    i2c = I2C(scl=Pin(23), sda=Pin(22))
+    oled = SSD1306_I2C(WIDTH, HEIGHT, i2c)
+
+    # Inicializar sensor DHT11 (GPIO 4 - ESP32 DevKitC)
+    sensor_dht = DHT11Sensor(pin_num=4, tiempo_min_lectura=2000)
+
+    # Inicializar sensor LDR (GPIO 34 - ESP32 DevKitC, solo entrada ADC)
+    sensor_ldr = LDRSensor(pin_num=34, umbral_oscuridad=1500, muestras=5)
+
+    # Inicializar control de luz (GPIO 2 - ESP32 DevKitC)
+    luz = ControlLuz(pin_num=2)
+
+    # Inicializar buzzer activo (GPIO 18 - ESP32 DevKitC)
+    buzzer = BuzzerActivo(pin_num=18)
+
+    # Inicializar motor DC (GPIO 19 - ESP32 DevKitC)
+    # Configuración: motor 6V máximo, alimentación 9V, velocidad máxima por defecto
+    motor = MotorDC(pin_num=19, voltaje_max_motor=6.0, voltaje_alimentacion=9.0,
+                    velocidad_duty=1023, frecuencia=10000)
+
+    # Inicializar sensor PIR HC-SR501 (GPIO 5 - ESP32 DevKitC)
+    sensor_pir = PIRSensor(pin_num=5)
+
+    # Inicializar control de luces para PIR (GPIO 21 - ESP32 DevKitC, transistor 2N2222)
+    luces_pir = ControlLuz(pin_num=21)
+
+    # Inicializar sensor de gas MQ-2 (salida digital en GPIO 27)
+    sensor_gas = MQ2SensorDigital(pin_num=27)
+
+    # Inicializar sensor ultrasónico HC-SR04 (TRIG: GPIO 12, ECHO: GPIO 14)
+    sensor_ultrasonico = UltrasonicoSensor(trig_pin=12, echo_pin=14, timeout_us=30000)
+
+    # Inicializar servo motor (GPIO 13 - ESP32 DevKitC)
+    servo = ServoMotor(pin_num=13, min_us=500, max_us=2500, frecuencia=50)
+
+    # Inicializar sensor de humedad del suelo (GPIO 32 - ESP32 DevKitC, solo entrada ADC)
+    sensor_humedad_suelo = SensorHumedadSuelo(pin_num=32, muestras=5)
+
+    buffer = bytearray(iron)
+    fb = framebuf.FrameBuffer(buffer, WIDTH, HEIGHT, framebuf.MONO_HLSB)
+
+    # Global Variables
+    t = 0
+    y = [55, 55]
+    x = [25, 25]
+
+    # Image
+    oled.fill(0)
+    oled.blit(fb, 0, 0)
+    for i in range(6):
+        oled.invert(i % 2 == 0)
+        sleep_ms(1000)
+        oled.show()
+    oled.fill(0)
+
+    buzzer.beep()  # Beep simple
+
+    # Variable para controlar activación del servo (evitar múltiples activaciones)
+    servo_activado = False
+
+    while True:
+        # Leer datos del sensor DHT11
+        temperatura, humedad = sensor_dht.leer()
+
+        # Si no hay datos válidos, mostrar valores por defecto o mensaje de error
+        if temperatura is None or humedad is None:
+            temperatura = 0
+            humedad = 0
+
+        # Activar motor si la temperatura supera 35°C
+        if temperatura > 35:
+            motor.encender()  # Encender motor cuando temperatura alta
+        else:
+            motor.apagar()  # Apagar motor cuando temperatura normal
+
+        # Control automático de luz basado en LDR
+        valor_ldr = sensor_ldr.leer()
+        if sensor_ldr.es_oscuro():
+            luz.encender()  # Encender luz cuando está oscuro
+            estado_luz = "ON"
+        else:
+            luz.apagar()  # Apagar luz cuando hay suficiente luz
+            estado_luz = "OFF"
+
+        # Control automático de luces basado en PIR (detección de movimiento)
+        if sensor_pir.detectar_movimiento():
+            luces_pir.encender()  # Encender luces cuando detecta movimiento
+            estado_pir = "MOV"
+        else:
+            luces_pir.apagar()  # Apagar luces cuando no hay movimiento
+            estado_pir = "---"
+
+        # Detección de gas MQ-2 (salida digital)
+        if sensor_gas.hay_gas():
+            buzzer.advertencia()  # Alarma sonora de advertencia
+            estado_gas = "GAS"
+        else:
+            estado_gas = "---"
+
+        # Control de servo motor basado en sensor ultrasónico
+        distancia_ultrasonico = sensor_ultrasonico.medir_distancia_cm()
+        if distancia_ultrasonico is not None:
+            if distancia_ultrasonico <= 5.0 and not servo_activado:
+                # Activar ciclo completo del servo cuando detecta objeto a 5 cm o menos
+                # (solo una vez hasta que el objeto se aleje)
+                servo.ciclo_completo(angulo_inicial=0, angulo_final=180, paso=5,
+                                    tiempo_espera_ms=20, tiempo_mantener_ms=5000)
+                servo_activado = True
+                estado_ultrasonico = f"{int(distancia_ultrasonico)}cm"
+            elif distancia_ultrasonico > 5.0:
+                # Resetear flag cuando el objeto se aleja
+                servo_activado = False
+                estado_ultrasonico = f"{int(distancia_ultrasonico)}cm"
+            else:
+                # Objeto aún cerca, mantener estado
+                estado_ultrasonico = f"{int(distancia_ultrasonico)}cm"
+        else:
+            estado_ultrasonico = "---"
+
+        # Leer humedad del suelo
+        humedad_suelo = sensor_humedad_suelo.leer_humedad()
+        estado_humedad_suelo = f"{humedad_suelo}%"
+
+        # Estado del motor
+        estado_motor = "ON" if motor.get_estado() else "OFF"
+
+        oled.fill(0)
+        # marco(oled)
+        oled.text(f"Tem:{int(temperatura)}C|Hum:{int(humedad)}%", 3, 3)
+        oled.text(f"Luz:{estado_luz}|LDR:{valor_ldr}", 3, 16)
+        oled.text(f"PIR:{estado_pir}|Motor:{estado_motor}", 3, 29)
+        oled.text(f"MQ2:{estado_gas}|US:{estado_ultrasonico}", 3, 42)
+        oled.text(f"Suelo:{estado_humedad_suelo}", 3, 55)
+        oled.show()
+        sleep_ms(1000)

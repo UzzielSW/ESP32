@@ -1,0 +1,3 @@
+# Backups temporales del script fix_unicode.py
+.backups_temp/
+*.backup_*

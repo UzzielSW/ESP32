@@ -1,3 +1,7 @@
+"""
+https://controlautomaticoeducacion.com/sistemas-embebidos/micropython/pwm-pico-esp/
+"""
+
 from machine import Pin, PWM, ADC
 from utime import sleep_ms
 

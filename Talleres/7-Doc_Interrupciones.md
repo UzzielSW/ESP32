@@ -1,3 +1,17 @@
+### Concepto
+
+Una interrupción es un requerimiento de prioridad que se le hace al microcontrolador. En ese punto, el microcontrolador deja de hacer su tarea, va y atiende la interrupción y finalmente retorna donde estaba para continuar con su tarea.
+
+Las interrupciones son eventos que detienen temporalmente la ejecución del programa principal para ejecutar una tarea de interrupción de forma inmediata. Después de completar la tarea, el microcontrolador reanuda la ejecución del programa principal desde donde se había detenido, sin perder el contexto.
+
+### Funcionamiento
+- Detección: El microcontrolador detecta un evento (por ejemplo, la presión de un botón, un timer que expira o un dato recibido por serial) que está configurado para generar una interrupción.
+- Suspensión: El procesador deja de ejecutar las instrucciones del programa principal en ese momento.
+- Salto a la Rutina: El microcontrolador guarda el estado actual y salta a una rutina de servicio de interrupción (ISR), que es una pequeña función de código para manejar ese evento específico.
+- Ejecución de la ISR: La ISR se ejecuta y realiza la tarea que necesita, como cambiar el estado de un LED o leer un dato.
+- Retorno: Una vez que la ISR termina, el microcontrolador restaura el estado anterior y vuelve a la ejecución del programa principal justo en el punto donde fue interrumpido.
+---
+
 ### ⚠️ Pines con restricciones o que **debes evitar**
 
 | GPIO      | Estado           | Razón / uso especial                                                                                                                                            |
@@ -11,9 +25,7 @@
 
 ---
 
-### 💡 Pines ideales para interrupciones de sensores/botones
-
-Los más seguros y prácticos:
+### 💡 Pines seguros para interrupciones de sensores/botones
 
 ```
 GPIO 4, 5, 13, 14, 16, 17, 18, 19, 21, 22, 23, 25, 26, 27, 32, 33

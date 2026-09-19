@@ -32,7 +32,7 @@ try:
             sensor.measure()
 
             # Leer datos
-            temperatura = sensor.temperature()  # en °C
+            temperatura = sensor.temperature()  # en  degC
             humedad = sensor.humidity()         # en %
 
             # Calcular tiempo de lectura
@@ -63,31 +63,31 @@ try:
             punto_rocio = temperatura - ((100 - humedad) / 5)
 
             # Mostrar datos con estadisticas
-            print(f"[{lecturas:04d}] Temp: {temperatura}°C (Min:{temp_min} Max:{temp_max} Prom:{temp_prom:.1f})")
+            print(f"[{lecturas:04d}] Temp: {temperatura} degC (Min:{temp_min} Max:{temp_max} Prom:{temp_prom:.1f})")
             print(f"        Hum: {humedad}% (Min:{hum_min} Max:{hum_max} Prom:{hum_prom:.1f})")
-            print(f"        Punto de Rocio: {punto_rocio:.1f}°C | Tiempo: {tiempo}ms")
+            print(f"        Punto de Rocio: {punto_rocio:.1f} degC | Tiempo: {tiempo}ms")
 
             # Indice de confort termico (Heat Index)
             if temperatura >= 27:
-                sensacion = "Caluroso 🔥"
+                sensacion = "Caluroso [?]"
             elif temperatura >= 20:
-                sensacion = "Confortable 😊"
+                sensacion = "Confortable [?]"
             else:
-                sensacion = "Fresco ❄️"
+                sensacion = "Fresco ?"
 
             print(f"        Sensacion: {sensacion}")
 
             # Alertas
             if humedad > 70:
-                print("        ⚠️  Humedad alta - Riesgo de moho")
+                print("        [!]  Humedad alta - Riesgo de moho")
             elif humedad < 30:
-                print("        ⚠️  Humedad baja - Ambiente seco")
+                print("        [!]  Humedad baja - Ambiente seco")
 
             print("-" * 50)
 
         except OSError as e:
             lecturas_fallidas += 1
-            print(f"❌ Error de lectura: {e}")
+            print(f"[X] Error de lectura: {e}")
             print(f"Intentos fallidos: {lecturas_fallidas}")
 
         # DHT11 requiere minimo 2 segundos entre lecturas
@@ -101,10 +101,10 @@ except KeyboardInterrupt:
     print(f"Lecturas exitosas: {lecturas_exitosas}")
     print(f"Lecturas fallidas: {lecturas_fallidas}")
     print("\nTemperatura:")
-    print(f"  Minima: {temp_min}°C")
-    print(f"  Maxima: {temp_max}°C")
-    print(f"  Promedio: {temp_prom:.2f}°C")
-    print(f"  Variacion: {temp_max - temp_min}°C")
+    print(f"  Minima: {temp_min} degC")
+    print(f"  Maxima: {temp_max} degC")
+    print(f"  Promedio: {temp_prom:.2f} degC")
+    print(f"  Variacion: {temp_max - temp_min} degC")
     print("\nHumedad:")
     print(f"  Minima: {hum_min}%")
     print(f"  Maxima: {hum_max}%")

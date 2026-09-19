@@ -1,3 +1,5 @@
+# https://controlautomaticoeducacion.com/sistemas-embebidos/micropython/interrupciones-2/
+
 from machine import Pin, PWM, ADC, disable_irq, enable_irq
 from utime import sleep_ms, ticks_ms, ticks_diff
 
@@ -16,7 +18,7 @@ def encoder_handler(pin):
 
 
 def main():
-    print("Iniciando control de motor ESP32...")
+    print("Iniciando control de motor ESP32...(P)")
 
     frequency = 10000  # 10Khz
     sentido = True  # Sentido derecha
@@ -24,7 +26,9 @@ def main():
     paso = 0
 
     # Configuracion del calculo de RPM
-    pulsos_por_vuelta = 20  # Numero de aspas/dientes del encoder
+    pulsos_por_vuelta = int(
+        input("Ingrese el numero de aspas del encoder: ")
+    )  # Numero de aspas/dientes del encoder
     alpha_rpm = 0.3  # Suavizado exponencial para RPM (0-1)
     rpm_filtrada = 0.0
 
@@ -48,7 +52,8 @@ def main():
     # Proteccion: Motor 3-6V, bateria 9V
     # Limitar duty maximo para no exceder 6V efectivos
     voltaje_bateria = 9.0  # Voltaje de la bateria
-    voltaje_max_motor = 6.0  # Voltaje maximo del motor
+    # voltaje_max_motor = 6.0  # Voltaje maximo del motor
+    voltaje_max_motor = 5.9  # Voltaje maximo del motor
     factor_limite = voltaje_max_motor / voltaje_bateria  # ~0.667 = 66.7%
     duty_maximo_protegido = int(1023 * factor_limite)  # ~682
 
@@ -101,16 +106,18 @@ def main():
                 rpm_instantanea = 0.0
 
             # Suavizado exponencial para estabilizar la lectura
-            rpm_filtrada = (alpha_rpm * rpm_instantanea) + ((1 - alpha_rpm) * rpm_filtrada)
+            rpm_filtrada = (alpha_rpm * rpm_instantanea) + (
+                (1 - alpha_rpm) * rpm_filtrada
+            )
 
             timer_start = ticks_ms()
-            print(f"Velocidad: {rpm_filtrada:.1f}RPM")
+            print(f"Velocidad: {rpm_filtrada:.1f} RPM")
 
         # Mostrar informacion de debug cada 1000 ciclos
         contador_debug += 1
         if contador_debug >= 1000:
             print(
-                f"Debug - Voltaje: {velocidad_volt:.2f}V, Duty: {velocidad_duty}, Sentido: {'Derecha' if sentido else 'Izquierda'}, Velocidad: {rpm_filtrada:.1f}RPM"
+                f"Debug - Voltaje: {velocidad_volt:.2f}V, Duty: {velocidad_duty}, Sentido: {'Derecha' if sentido else 'Izquierda'}, Velocidad: {rpm_filtrada:.1f} RPM"
             )
 
             contador_debug = 0
@@ -120,5 +127,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-
-

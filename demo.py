@@ -22,11 +22,11 @@ class Device:
             pin.off()
 
     def connected(self):
-        # Método llamado cuando se conecta a Blynk
+        # Metodo llamado cuando se conecta a Blynk
         pass
 
     def terminal_print(self, *args):
-        # Método para enviar mensajes al terminal virtual de Blynk
+        # Metodo para enviar mensajes al terminal virtual de Blynk
         self.mqtt.publish("ds/Terminal", " ".join(map(str, args)) + "\n")
 
     def process_message(self, topic, payload):

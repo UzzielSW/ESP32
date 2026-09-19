@@ -2,6 +2,67 @@
 
 Este repositorio contiene una colección de programas desarrollados en MicroPython para la placa ESP32. Incluye ejemplos básicos, proyectos avanzados con sensores, control de motores, integración IoT con Blynk y utilidades para el desarrollo con microcontroladores ESP32.
 
+## ¿Por qué MicroPython?
+
+### Desarrollo Rápido
+
+Si el beneficio clave es **rapidez y productividad**, MicroPython es superior.
+
+### Rendimiento y Tiempo Real
+**Mejor opción:** ESP-IDF
+- Código nativo
+- Control total de tareas FreeRTOS
+- Interrupciones precisas
+- Menor latencia
+
+**Conclusión:** Si necesitas **tiempos determinísticos o alto rendimiento**, Python no es la mejor opción.
+
+### Mantenibilidad del Código
+**Mejor opción:** MicroPython
+
+
+### Uso de Memoria y Energía
+**Mejor opción:** ESP-IDF
+- Menor footprint
+- Mejor control de modos sleep
+- Menor consumo energético
+
+MicroPython consume más RAM y flash.
+
+### Acceso a Hardware Avanzado
+**Mejor opción:** ESP-IDF
+- Drivers oficiales completos
+- Acceso a registros
+- Configuración profunda de periféricos
+
+### Conectividad e IoT
+**Mejor opción:** MicroPython
+- WiFi, MQTT, HTTP con pocas líneas
+- Ideal para APIs, servidores, cloud
+- Desarrollo rápido de sistemas IoT funcionales
+
+### Tabla Resumen Ejecutiva
+
+| Beneficio prioritario  | Mejor elección |
+| ---------------------- | -------------- |
+| Desarrollo rápido      | MicroPython    |
+| Alto rendimiento       | ESP-IDF        |
+| Prototipado            | MicroPython    |
+| Producción industrial  | ESP-IDF        |
+| IoT / redes            | MicroPython    |
+| Bajo consumo extremo   | ESP-IDF        |
+| Código simple y limpio | MicroPython    |
+| Control total          | ESP-IDF        |
+
+#### Práctica en la Industria
+
+* **Prototipo → MicroPython**
+* **Validación funcional → MicroPython**
+* **Producto final crítico → C/C++ (ESP-IDF)**
+* **Producto IoT no crítico → MicroPython incluso en producción**
+
+Cada vez más startups **mantienen MicroPython en producción** cuando el hardware lo permite.
+
 ## Estructura del Proyecto
 
 ### Archivos Principales
@@ -218,10 +279,34 @@ Este repositorio está en desarrollo activo y se irán agregando más ejemplos y
 - **GPIO0**: Pin de boot - mantener en HIGH durante el arranque
 
 ### Configuración de ADC
+
+El ESP32 utiliza un ADC de 12 bits (4096 niveles). La atenuación determina el rango de voltaje que puede medir:
+
 - **Atenuación 0dB**: Rango 100mV ~ 950mV
+  ```python
+  sensor.atten(ADC.ATTN_0DB)
+  factor_conversion = 1.0 / 4095  # Aproximadamente 1V máximo
+  ```
+
 - **Atenuación 2.5dB**: Rango 100mV ~ 1250mV
+  ```python
+  sensor.atten(ADC.ATTN_2_5DB)
+  factor_conversion = 1.3 / 4095  # Aproximadamente 1.3V máximo
+  ```
+
 - **Atenuación 6dB**: Rango 150mV ~ 1750mV
-- **Atenuación 11dB**: Rango 150mV ~ 2450mV (recomendado para 0-3.3V)
+  ```python
+  sensor.atten(ADC.ATTN_6DB)
+  factor_conversion = 2.0 / 4095  # Aproximadamente 2V máximo
+  ```
+
+- **Atenuación 11dB**: Rango 150mV ~ 2450mV (RECOMENDADO para 0-3.3V)
+  ```python
+  sensor.atten(ADC.ATTN_11DB)
+  factor_conversion = 3.3 / 4095  # Rango completo 0-3.3V
+  ```
+
+**Nota:** Para convertir el valor ADC (0-4095) a voltaje, multiplica por el factor de conversión correspondiente.
 
 ### Mejores Prácticas
 - **Anti-rebote**: Usar delays de 20-50ms en botones para evitar activaciones múltiples
@@ -235,3 +320,31 @@ Este repositorio está en desarrollo activo y se irán agregando más ejemplos y
 - **Errores de conexión WiFi**: Verificar credenciales y señal
 - **Problemas MQTT**: Verificar token de Blynk y conexión a internet
 - **Sensores no responden**: Verificar alimentación y conexiones
+
+### 🧭 Pines I²C por defecto (recomendados)
+
+| Función         | GPIO       | Descripción        |
+| --------------- | ---------- | ------------------ |
+| **SDA (Data)**  | **GPIO21** | Línea de datos I²C |
+| **SCL (Clock)** | **GPIO22** | Línea de reloj I²C |
+
+### ⚙️ Pines I²C configurables
+
+El ESP32 permite **usar cualquier pin GPIO** (excepto los reservados como 6–11, usados para la memoria flash SPI).
+
+```python
+from machine import Pin, I2C
+
+# Crear un objeto I2C en pines personalizados
+i2c = I2C(0, scl=Pin(18), sda=Pin(19), freq=100000)
+```
+
+---
+
+### ⚠️ Pines a evitar
+
+Evita usar estos pines para I²C:
+
+* **GPIO6–11** → usados internamente para la memoria Flash.
+* **GPIO34–39** → son solo de entrada (no sirven como SDA/SCL).
+* **GPIO0, 2, 15** → afectan el modo de arranque si se cambian de estado al iniciar.
